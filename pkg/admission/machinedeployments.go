@@ -71,11 +71,23 @@ func (ad *admissionData) mutateMachineDeployments(ctx context.Context, ar admiss
 		}
 	}
 
+	var warnings []string
 	if machineSpecNeedsValidation {
 		if err := ad.defaultAndValidateMachineSpec(ctx, &machineDeployment.Spec.Template.Spec); err != nil {
 			return nil, err
 		}
+
+		var err error
+		if warnings, err = machineSpecWarnings(machineDeployment.Spec.Template.Spec); err != nil {
+			return nil, err
+		}
 	}
 
-	return createAdmissionResponse(log, machineDeploymentOriginal, &machineDeployment)
+	response, err := createAdmissionResponse(log, machineDeploymentOriginal, &machineDeployment)
+	if err != nil {
+		return nil, err
+	}
+	response.Warnings = warnings
+
+	return response, nil
 }

@@ -17,6 +17,25 @@ avoid collisions, use one namespace per cluster that runs the `machine-controlle
 otherwise routing of services that run in the kubevirt cluster won't work anymore. This is especially important for the DNS ClusterIP.
 * `clusterName` is used to [label VMs](https://github.com/kubevirt/cloud-provider-kubevirt#prerequisites) for LoadBalancer selection
 
+## Boot Mode
+
+`virtualMachine.bootMode` selects the firmware of the worker VMs:
+
+| Value | VirtualMachine firmware |
+| --- | --- |
+| unset | none; a referenced preference or the KubeVirt default (BIOS on x86_64, UEFI on arm64) applies |
+| `BIOS` | `firmware.bootloader.bios` |
+| `UEFI` | `firmware.bootloader.efi` with `secureBoot: false` |
+| `UEFISecureBoot` | `firmware.bootloader.efi` with `secureBoot: true`, plus `features.smm.enabled: true`, which KubeVirt requires for Secure Boot |
+
+A value set here takes precedence over the firmware of a referenced preference. `BIOS` and
+`UEFISecureBoot` need x86_64 infrastructure nodes; KubeVirt rejects both on arm64. `UEFI` and
+`UEFISecureBoot` need an image that boots with UEFI, and `UEFISecureBoot` needs a signed boot chain.
+See the [KubeVirt documentation](https://kubevirt.io/user-guide/compute/virtual_hardware/#biosuefi).
+
+Flatcar does not support Secure Boot on KubeVirt. A MachineDeployment or Machine with Flatcar and
+`UEFISecureBoot` is accepted with an admission warning, but its new machines will not join the cluster.
+
 ## Serving Supported Images
 
 For KubeVirt clusters, we use Containerized Data Importer (CDI), which is is a utility to import, upload and clone

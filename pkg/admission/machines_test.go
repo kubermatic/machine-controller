@@ -247,3 +247,55 @@ func TestValidatePublicKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestMachineSpecWarnings(t *testing.T) {
+	fakeSpec, err := json.Marshal(fake.CloudProviderSpec{PassValidation: true})
+	if err != nil {
+		t.Fatalf("failed to marshal fake cloud provider spec: %v", err)
+	}
+
+	tests := []struct {
+		name              string
+		cloudProvider     providerconfig.CloudProvider
+		cloudProviderSpec []byte
+		wantWarnings      int
+	}{
+		{
+			name:              "kubevirt flatcar with secure boot",
+			cloudProvider:     providerconfig.CloudProviderKubeVirt,
+			cloudProviderSpec: []byte(`{"virtualMachine":{"bootMode":"UEFISecureBoot"}}`),
+			wantWarnings:      1,
+		},
+		{
+			name:              "kubevirt flatcar without boot mode",
+			cloudProvider:     providerconfig.CloudProviderKubeVirt,
+			cloudProviderSpec: []byte(`{"virtualMachine":{}}`),
+		},
+		{
+			name:              "other provider",
+			cloudProvider:     providerconfig.CloudProviderFake,
+			cloudProviderSpec: fakeSpec,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := machineSpecWithProviderConfig(t, tt.cloudProvider, tt.cloudProviderSpec)
+			pconfig, err := providerconfig.GetConfig(spec.ProviderSpec)
+			if err != nil {
+				t.Fatalf("failed to read providerconfig: %v", err)
+			}
+			pconfig.OperatingSystem = providerconfig.OperatingSystemFlatcar
+			if spec.ProviderSpec.Value.Raw, err = json.Marshal(pconfig); err != nil {
+				t.Fatalf("failed to marshal providerconfig: %v", err)
+			}
+
+			warnings, err := machineSpecWarnings(spec)
+			if err != nil {
+				t.Fatalf("machineSpecWarnings() error = %v", err)
+			}
+			if len(warnings) != tt.wantWarnings {
+				t.Errorf("machineSpecWarnings() = %q, want %d warnings", warnings, tt.wantWarnings)
+			}
+		})
+	}
+}

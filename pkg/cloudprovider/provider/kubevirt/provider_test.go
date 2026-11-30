@@ -20,9 +20,11 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"html/template"
 	"path"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -31,6 +33,7 @@ import (
 
 	cloudprovidertesting "k8c.io/machine-controller/pkg/cloudprovider/testing"
 	"k8c.io/machine-controller/sdk/cloudprovider/kubevirt"
+	"k8c.io/machine-controller/sdk/providerconfig"
 	"k8c.io/machine-controller/sdk/providerconfig/configvar"
 
 	corev1 "k8s.io/api/core/v1"
@@ -73,6 +76,7 @@ type kubevirtProviderSpecConf struct {
 	ExtraHeadersSet          bool
 	EvictStrategy            string
 	VCPUs                    uint32
+	BootMode                 kubevirt.BootMode
 }
 
 func (k kubevirtProviderSpecConf) rawProviderSpec(t *testing.T) []byte {
@@ -108,6 +112,9 @@ func (k kubevirtProviderSpecConf) rawProviderSpec(t *testing.T) []byte {
 		"virtualMachine": {
             {{- if .EvictStrategy }}
             "evictionStrategy": "LiveMigrate",
+            {{- end }}
+            {{- if .BootMode }}
+            "bootMode": "{{ .BootMode }}",
             {{- end }}
             {{- if .ProviderNetwork }}
             "providerNetwork": {
@@ -268,6 +275,18 @@ func TestNewVirtualMachine(t *testing.T) {
 			name:     "dedicated-vcpus",
 			specConf: kubevirtProviderSpecConf{VCPUs: 2},
 		},
+		{
+			name:     "boot-mode-bios",
+			specConf: kubevirtProviderSpecConf{BootMode: kubevirt.BootModeBIOS},
+		},
+		{
+			name:     "boot-mode-uefi",
+			specConf: kubevirtProviderSpecConf{BootMode: kubevirt.BootModeUEFI},
+		},
+		{
+			name:     "boot-mode-uefi-secure-boot",
+			specConf: kubevirtProviderSpecConf{BootMode: kubevirt.BootModeUEFISecureBoot},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -298,6 +317,99 @@ func TestNewVirtualMachine(t *testing.T) {
 				if diff := cmp.Diff(expectedVms[tt.name], vm); diff != "" {
 					t.Errorf("Diff:\n%s", diff)
 				}
+			}
+
+			domain := vm.Spec.Template.Spec.Domain
+			if secureBootEnabled(domain.Firmware) && !smmEnabled(domain.Features) {
+				t.Error("VirtualMachine has secure boot without SMM, which KubeVirt rejects")
+			}
+		})
+	}
+}
+
+// secureBootEnabled and smmEnabled mirror the KubeVirt v1.7.4 VMI admission rules
+// (pkg/virt-api/webhooks/validating-webhook/admitters/vmi-create-admitter.go).
+func secureBootEnabled(firmware *kubevirtcorev1.Firmware) bool {
+	if firmware == nil || firmware.Bootloader == nil || firmware.Bootloader.EFI == nil {
+		return false
+	}
+	return firmware.Bootloader.EFI.SecureBoot == nil || *firmware.Bootloader.EFI.SecureBoot
+}
+
+func smmEnabled(features *kubevirtcorev1.Features) bool {
+	return features != nil && features.SMM != nil && (features.SMM.Enabled == nil || *features.SMM.Enabled)
+}
+
+func TestValidateBootMode(t *testing.T) {
+	tests := []struct {
+		mode    kubevirt.BootMode
+		wantErr bool
+	}{
+		{mode: ""},
+		{mode: kubevirt.BootModeBIOS},
+		{mode: kubevirt.BootModeUEFI},
+		{mode: kubevirt.BootModeUEFISecureBoot},
+		{mode: "uefi", wantErr: true},
+		{mode: "SecureBoot", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.mode), func(t *testing.T) {
+			if err := validateBootMode(tt.mode); (err != nil) != tt.wantErr {
+				t.Errorf("validateBootMode(%q) error = %v, wantErr %v", tt.mode, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestInvalidBootModeRejected checks getConfig, which Create also uses, so an unknown
+// value fails even when the webhook is bypassed, and Validate, which wraps getConfig.
+func TestInvalidBootModeRejected(t *testing.T) {
+	p := &provider{configVarResolver: configvar.NewResolver(context.Background(), fakeclient)}
+	machine := cloudprovidertesting.Creator{
+		Name:               "invalid-boot-mode",
+		Namespace:          "kubevirt",
+		ProviderSpecGetter: kubevirtProviderSpecConf{BootMode: "Legacy"}.rawProviderSpec,
+	}.CreateMachine(t)
+
+	const want = `unsupported bootMode "Legacy"`
+	if _, _, err := p.getConfig(machine.Spec.ProviderSpec); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("getConfig() error = %v, want %q", err, want)
+	}
+	if err := p.Validate(context.Background(), nil, machine.Spec); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Validate() error = %v, want %q", err, want)
+	}
+}
+
+func TestAdmissionWarnings(t *testing.T) {
+	tests := []struct {
+		name         string
+		os           providerconfig.OperatingSystem
+		bootMode     kubevirt.BootMode
+		wantWarnings int
+	}{
+		{name: "flatcar with secure boot", os: providerconfig.OperatingSystemFlatcar, bootMode: kubevirt.BootModeUEFISecureBoot, wantWarnings: 1},
+		{name: "flatcar with uefi", os: providerconfig.OperatingSystemFlatcar, bootMode: kubevirt.BootModeUEFI},
+		{name: "flatcar without boot mode", os: providerconfig.OperatingSystemFlatcar},
+		{name: "ubuntu with secure boot", os: providerconfig.OperatingSystemUbuntu, bootMode: kubevirt.BootModeUEFISecureBoot},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rawConfig, err := json.Marshal(kubevirt.RawConfig{VirtualMachine: kubevirt.VirtualMachine{BootMode: tt.bootMode}})
+			if err != nil {
+				t.Fatalf("failed to marshal raw config: %v", err)
+			}
+			pconfig := providerconfig.Config{
+				CloudProvider:     providerconfig.CloudProviderKubeVirt,
+				CloudProviderSpec: runtime.RawExtension{Raw: rawConfig},
+				OperatingSystem:   tt.os,
+			}
+
+			warnings, err := AdmissionWarnings(pconfig)
+			if err != nil {
+				t.Fatalf("AdmissionWarnings() error = %v", err)
+			}
+			if len(warnings) != tt.wantWarnings {
+				t.Errorf("AdmissionWarnings() = %q, want %d warnings", warnings, tt.wantWarnings)
 			}
 		})
 	}

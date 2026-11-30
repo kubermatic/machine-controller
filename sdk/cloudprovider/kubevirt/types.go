@@ -61,7 +61,25 @@ type VirtualMachine struct {
 	ProviderNetwork         *ProviderNetwork                  `json:"providerNetwork,omitempty"`
 	EnableNetworkMultiQueue providerconfig.ConfigVarBool      `json:"enableNetworkMultiQueue,omitempty"`
 	EvictionStrategy        string                            `json:"evictionStrategy,omitempty"`
+	// BootMode is optional and one of BIOS, UEFI or UEFISecureBoot. When unset,
+	// machine-controller sets no firmware, so a referenced preference or the
+	// KubeVirt default (BIOS on x86_64, UEFI on arm64) applies. BIOS and
+	// UEFISecureBoot need x86_64 infrastructure nodes.
+	BootMode BootMode `json:"bootMode,omitempty"`
 }
+
+// BootMode selects the firmware the VirtualMachine boots with.
+type BootMode string
+
+const (
+	// BootModeBIOS boots with legacy BIOS firmware.
+	BootModeBIOS BootMode = "BIOS"
+	// BootModeUEFI boots with UEFI firmware and Secure Boot turned off.
+	BootModeUEFI BootMode = "UEFI"
+	// BootModeUEFISecureBoot boots with UEFI firmware and Secure Boot on. It also enables SMM,
+	// which KubeVirt requires for Secure Boot.
+	BootModeUEFISecureBoot BootMode = "UEFISecureBoot"
+)
 
 // Flavor.
 type Flavor struct {

@@ -26,6 +26,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"k8c.io/machine-controller/pkg/cloudprovider"
+	"k8c.io/machine-controller/pkg/cloudprovider/provider/kubevirt"
 	"k8c.io/machine-controller/sdk/apis/cluster/common"
 	clusterv1alpha1 "k8c.io/machine-controller/sdk/apis/cluster/v1alpha1"
 	"k8c.io/machine-controller/sdk/providerconfig"
@@ -94,8 +95,14 @@ func (ad *admissionData) mutateMachines(ctx context.Context, ar admissionv1.Admi
 
 	// Default and verify .Spec on CREATE only, its expensive and not required to do it on UPDATE
 	// as we disallow .Spec changes anyways.
+	var warnings []string
 	if ar.Operation == admissionv1.Create {
 		if err := ad.defaultAndValidateMachineSpec(ctx, &machine.Spec); err != nil {
+			return nil, err
+		}
+
+		var err error
+		if warnings, err = machineSpecWarnings(machine.Spec); err != nil {
 			return nil, err
 		}
 
@@ -114,7 +121,13 @@ func (ad *admissionData) mutateMachines(ctx context.Context, ar admissionv1.Admi
 		machine.Labels = make(map[string]string)
 	}
 
-	return createAdmissionResponse(log, machineOriginal, &machine)
+	response, err := createAdmissionResponse(log, machineOriginal, &machine)
+	if err != nil {
+		return nil, err
+	}
+	response.Warnings = warnings
+
+	return response, nil
 }
 
 func (ad *admissionData) defaultAndValidateMachineSpec(ctx context.Context, spec *clusterv1alpha1.MachineSpec) error {
@@ -203,6 +216,20 @@ func (ad *admissionData) defaultAndValidateMachineSpec(ctx context.Context, spec
 	}
 
 	return nil
+}
+
+// machineSpecWarnings returns admission warnings for a spec that already passed validation.
+func machineSpecWarnings(spec clusterv1alpha1.MachineSpec) ([]string, error) {
+	providerConfig, err := providerconfig.GetConfig(spec.ProviderSpec)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read machine.spec.providerSpec: %w", err)
+	}
+
+	if providerConfig.CloudProvider != providerconfig.CloudProviderKubeVirt {
+		return nil, nil
+	}
+
+	return kubevirt.AdmissionWarnings(*providerConfig)
 }
 
 func validatePublicKeys(keys []string) error {
