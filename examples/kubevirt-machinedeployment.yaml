@@ -39,6 +39,8 @@ spec:
               preference:
                 name: "sockets-advantage"
                 kind: "VirtualMachinePreference" # Allowed values: "VirtualMachinePreference"/"VirtualMachineClusterPreference"
+              # Optional. Allowed values: "BIOS", "UEFI", "UEFISecureBoot". When unset, the preference or KubeVirt default applies.
+              # bootMode: "UEFISecureBoot"
               template:
                 cpus: "1"
                 memory: "2048M"

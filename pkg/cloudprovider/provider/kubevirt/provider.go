@@ -132,6 +132,7 @@ type Config struct {
 	ExtraHeadersSecretRef     string
 	DataVolumeSecretRef       string
 	EvictionStrategy          kubevirtcorev1.EvictionStrategy
+	BootMode                  kubevirttypes.BootMode
 
 	ProviderNetworkName string
 	SubnetName          string
@@ -411,6 +412,11 @@ func (p *provider) getConfig(provSpec clusterv1alpha1.ProviderSpec) (*Config, *p
 	if rawConfig.VirtualMachine.EvictionStrategy != "" {
 		config.EvictionStrategy = kubevirtcorev1.EvictionStrategy(rawConfig.VirtualMachine.EvictionStrategy)
 	}
+
+	if err := validateBootMode(rawConfig.VirtualMachine.BootMode); err != nil {
+		return nil, nil, err
+	}
+	config.BootMode = rawConfig.VirtualMachine.BootMode
 
 	return &config, pconfig, nil
 }
@@ -913,7 +919,62 @@ func (p *provider) newVirtualMachine(c *Config, pc *providerconfig.Config, machi
 		}
 	}
 
+	setBootMode(&virtualMachine.Spec.Template.Spec.Domain, c.BootMode)
+
 	return virtualMachine, nil
+}
+
+func validateBootMode(mode kubevirttypes.BootMode) error {
+	switch mode {
+	case "", kubevirttypes.BootModeBIOS, kubevirttypes.BootModeUEFI, kubevirttypes.BootModeUEFISecureBoot:
+		return nil
+	default:
+		return fmt.Errorf("unsupported bootMode %q, must be one of %q, %q or %q",
+			mode, kubevirttypes.BootModeBIOS, kubevirttypes.BootModeUEFI, kubevirttypes.BootModeUEFISecureBoot)
+	}
+}
+
+// setBootMode writes the firmware for the given boot mode. An empty mode leaves
+// the domain untouched, so a referenced preference or the KubeVirt default applies.
+func setBootMode(domain *kubevirtcorev1.DomainSpec, mode kubevirttypes.BootMode) {
+	switch mode {
+	case kubevirttypes.BootModeBIOS:
+		domain.Firmware = &kubevirtcorev1.Firmware{
+			Bootloader: &kubevirtcorev1.Bootloader{BIOS: &kubevirtcorev1.BIOS{}},
+		}
+	case kubevirttypes.BootModeUEFI:
+		// kubevirt enables secure boot when efi.secureBoot is unset, so plain UEFI must set false.
+		domain.Firmware = &kubevirtcorev1.Firmware{
+			Bootloader: &kubevirtcorev1.Bootloader{EFI: &kubevirtcorev1.EFI{SecureBoot: ptr.To(false)}},
+		}
+	case kubevirttypes.BootModeUEFISecureBoot:
+		domain.Firmware = &kubevirtcorev1.Firmware{
+			Bootloader: &kubevirtcorev1.Bootloader{EFI: &kubevirtcorev1.EFI{SecureBoot: ptr.To(true)}},
+		}
+		// kubevirt rejects a VMI with secure boot but without SMM.
+		if domain.Features == nil {
+			domain.Features = &kubevirtcorev1.Features{}
+		}
+		domain.Features.SMM = &kubevirtcorev1.FeatureState{Enabled: ptr.To(true)}
+	}
+}
+
+const flatcarSecureBootWarning = "Flatcar does not support Secure Boot on KubeVirt: new machines with bootMode UEFISecureBoot will not join the cluster"
+
+// AdmissionWarnings returns warnings for a KubeVirt provider config that passes
+// validation but will not produce working machines.
+func AdmissionWarnings(pconfig providerconfig.Config) ([]string, error) {
+	rawConfig, err := kubevirttypes.GetConfig(pconfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse kubevirt config: %w", err)
+	}
+
+	if pconfig.OperatingSystem == providerconfig.OperatingSystemFlatcar &&
+		rawConfig.VirtualMachine.BootMode == kubevirttypes.BootModeUEFISecureBoot {
+		return []string{flatcarSecureBootWarning}, nil
+	}
+
+	return nil, nil
 }
 
 func (p *provider) Cleanup(ctx context.Context, _ *zap.SugaredLogger, machine *clusterv1alpha1.Machine, _ *cloudprovidertypes.ProviderData) (bool, error) {
