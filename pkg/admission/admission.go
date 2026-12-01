@@ -137,9 +137,10 @@ func newJSONPatch(original, current runtime.Object) ([]jsonpatch.JsonPatchOperat
 	return jsonpatch.CreatePatch(ori, cur)
 }
 
-func createAdmissionResponse(log *zap.SugaredLogger, original, mutated runtime.Object) (*admissionv1.AdmissionResponse, error) {
+func createAdmissionResponse(log *zap.SugaredLogger, original, mutated runtime.Object, warnings []string) (*admissionv1.AdmissionResponse, error) {
 	response := &admissionv1.AdmissionResponse{}
 	response.Allowed = true
+	response.Warnings = warnings
 	if !apiequality.Semantic.DeepEqual(original, mutated) {
 		patchOpts, err := newJSONPatch(original, mutated)
 		if err != nil {

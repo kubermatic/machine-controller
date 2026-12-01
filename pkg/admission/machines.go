@@ -121,13 +121,7 @@ func (ad *admissionData) mutateMachines(ctx context.Context, ar admissionv1.Admi
 		machine.Labels = make(map[string]string)
 	}
 
-	response, err := createAdmissionResponse(log, machineOriginal, &machine)
-	if err != nil {
-		return nil, err
-	}
-	response.Warnings = warnings
-
-	return response, nil
+	return createAdmissionResponse(log, machineOriginal, &machine, warnings)
 }
 
 func (ad *admissionData) defaultAndValidateMachineSpec(ctx context.Context, spec *clusterv1alpha1.MachineSpec) error {

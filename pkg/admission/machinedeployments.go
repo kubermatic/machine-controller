@@ -83,11 +83,5 @@ func (ad *admissionData) mutateMachineDeployments(ctx context.Context, ar admiss
 		}
 	}
 
-	response, err := createAdmissionResponse(log, machineDeploymentOriginal, &machineDeployment)
-	if err != nil {
-		return nil, err
-	}
-	response.Warnings = warnings
-
-	return response, nil
+	return createAdmissionResponse(log, machineDeploymentOriginal, &machineDeployment, warnings)
 }
