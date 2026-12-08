@@ -803,6 +803,9 @@ func (p *provider) Create(ctx context.Context, log *zap.SugaredLogger, machine *
 
 	if pc.Network.GetIPFamily().HasIPv6() {
 		instanceRequest.NetworkInterfaces[0].Ipv6AddressCount = aws.Int32(1)
+		// NLB/ALB target groups with IP address type ipv6 only accept instance-ID
+		// targets that have a primary IPv6 address
+		instanceRequest.NetworkInterfaces[0].PrimaryIpv6 = aws.Bool(true)
 	}
 
 	runOut, err := ec2Client.RunInstances(ctx, instanceRequest)
