@@ -14,7 +14,7 @@
 
 SHELL = /bin/bash -eu -o pipefail
 
-GO_VERSION ?= 1.26.11
+GO_VERSION ?= 1.26.12
 
 GOOS ?= $(shell go env GOOS)
 

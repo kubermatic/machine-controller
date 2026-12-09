@@ -28,7 +28,7 @@ postsubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.26-node-22-kind-0.32-18
+        - image: quay.io/kubermatic/build:go-1.26-node-22-kind-0.32-19
           command:
             - /bin/bash
             - -c
@@ -63,7 +63,7 @@ postsubmits:
       preset-docker-mirror: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.26-node-22-kind-0.32-18
+        - image: quay.io/kubermatic/build:go-1.26-node-22-kind-0.32-19
           command:
             - "./hack/mirror-images.sh"
           resources:
@@ -82,7 +82,7 @@ postsubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.26-node-22-kind-0.32-18
+        - image: quay.io/kubermatic/build:go-1.26-node-22-kind-0.32-19
           command:
             - "./hack/ci/upload-gocache.sh"
           resources:
