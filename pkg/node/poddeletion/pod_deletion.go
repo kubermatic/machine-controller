@@ -171,27 +171,19 @@ func (vc *NodeVolumeAttachmentsCleanup) deletePods(ctx context.Context, log *zap
 	retErrs := []error{}
 
 	var wg sync.WaitGroup
-	var isDone bool
-	defer func() { isDone = true }()
-
 	wg.Add(len(pods))
 	for _, pod := range pods {
 		go func(p corev1.Pod) {
 			defer wg.Done()
-			for {
-				if isDone {
-					return
-				}
-				err := vc.kubeClient.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{})
-				if err == nil || apierrors.IsNotFound(err) {
-					log.Debugw("Successfully deleted pod on node", "pod", ctrlruntimeclient.ObjectKeyFromObject(&p))
-					return
-				} else if apierrors.IsTooManyRequests(err) {
-					// PDB prevents pod deletion, return and make the controller retry later.
-					return
-				}
-				errCh <- fmt.Errorf("error deleting pod %s/%s on node %s: %w", p.Namespace, p.Name, vc.nodeName, err)
+			err := vc.kubeClient.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{})
+			if err == nil || apierrors.IsNotFound(err) {
+				log.Debugw("Successfully deleted pod on node", "pod", ctrlruntimeclient.ObjectKeyFromObject(&p))
+				return
+			} else if apierrors.IsTooManyRequests(err) {
+				// PDB prevents pod deletion, return and make the controller retry later.
+				return
 			}
+			errCh <- fmt.Errorf("error deleting pod %s/%s on node %s: %w", p.Namespace, p.Name, vc.nodeName, err)
 		}(pod)
 	}
 	wg.Wait()
