@@ -21,7 +21,7 @@ presubmits:
     path_alias: k8c.io/machine-controller
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - "./hack/ci/validate-mirror-images.sh"
           resources:
@@ -38,7 +38,7 @@ presubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - /bin/bash
             - -c
@@ -65,7 +65,7 @@ presubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-kind-0.32-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-kind-0.32-6
           command:
             - /bin/bash
             - -c
@@ -93,7 +93,7 @@ presubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - make
           args:
@@ -115,7 +115,7 @@ presubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - make
           args:
@@ -136,7 +136,7 @@ presubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - make
           args:
@@ -156,7 +156,7 @@ presubmits:
     path_alias: k8c.io/machine-controller
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - "/usr/local/bin/shfmt"
           args:
@@ -185,7 +185,7 @@ presubmits:
     path_alias: k8c.io/machine-controller
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - "./hack/verify-boilerplate.sh"
           resources:
@@ -205,7 +205,7 @@ presubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - ./hack/verify-licenses.sh
           resources:
@@ -222,7 +222,7 @@ presubmits:
       preset-goproxy: "true"
     spec:
       containers:
-        - image: quay.io/kubermatic/build:go-1.27-node-24-5
+        - image: quay.io/kubermatic/build:go-1.27-node-24-6
           command:
             - make
           args:
