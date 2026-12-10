@@ -42,7 +42,7 @@ const (
 	validECDSA384Key = `ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBFm76lHa5m5O1nOyQTyG6JoSktq6/l3tHj80nuxfxV7xJwV47guLwFsK5vGpnhFcC3cmBl2GO/deis6EalCaaWoi/sGEnJrFCLUEMxRojX/pHNYPaU4R2DZnj0Y2w/y03A==`
 	validECDSA521Key = `ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBAG2GjQxcul7nGRsuEtbTfKxYskKaYMaGPLwptG+1PQRPDGgTEqiGUToDYXhui6DyGKIZz/3i6iYyeEVgz6+wc+eqAENZMrA7qi0t4NXk6ky56PJeLLHb9Ry0Isdi6idoIZnKrv184Afc4hY4EeiK8Q+oseQwjLYg+0gwb+q9zPr4IXuZA==`
 
-	validDSA1024Key = `ssh-dss AAAAB3NzaC1kc3MAAACBAP1/U4EddRIpUt9KnC7s5Of2EbdSPO9EAMMeP4C2USZpRV1AIlH7WT2NWPq/xfW6MPbLm1Vs14E7gB00b/JmYLdrmVClpJ+f6AR7ECLCT7up1/63xhv4O1fnxqimFQ8E+4P208UewwI1VBNaFpEy9nXzrith1yrv8iIDGZ3RSAHHAAAAFQCXYFCPFSMLzLKSuYKi64QL8Fgc9QAAAIEA9+GghdabPd7LvKtcNrhXuXmUr7v6OuqC+VdMCz0HgmdRWVeOutRZT+ZxBxCBgLRJFnEj6EwoFhO3zwkyjMim4TwWeotUfI0o4KOuHiuzpnWRbqN/C/ohNWLx+2J6ASQ7zKTxvqhRkImog9/hWuWfBpKLZl6Ae1UlZAFMO/7PSSoAAACAU5qGNxrBT4VDW1bN1m6szPH4PRlqNSPHNG/1Xs3LrJyGRXxnl218IYyrfAb+lIIEZEcUFGGWyRJOLQhmWv68zBupKv1JJaVAQ4JTMPPmmPwGus01eSGd9NjAS6Qtl9FGMLrLFk4IRFuenHWOas1PzDlOXybUnaXtQpNcKEJgMik=`
+	dsa1024Key = `ssh-dss AAAAB3NzaC1kc3MAAACBAP1/U4EddRIpUt9KnC7s5Of2EbdSPO9EAMMeP4C2USZpRV1AIlH7WT2NWPq/xfW6MPbLm1Vs14E7gB00b/JmYLdrmVClpJ+f6AR7ECLCT7up1/63xhv4O1fnxqimFQ8E+4P208UewwI1VBNaFpEy9nXzrith1yrv8iIDGZ3RSAHHAAAAFQCXYFCPFSMLzLKSuYKi64QL8Fgc9QAAAIEA9+GghdabPd7LvKtcNrhXuXmUr7v6OuqC+VdMCz0HgmdRWVeOutRZT+ZxBxCBgLRJFnEj6EwoFhO3zwkyjMim4TwWeotUfI0o4KOuHiuzpnWRbqN/C/ohNWLx+2J6ASQ7zKTxvqhRkImog9/hWuWfBpKLZl6Ae1UlZAFMO/7PSSoAAACAU5qGNxrBT4VDW1bN1m6szPH4PRlqNSPHNG/1Xs3LrJyGRXxnl218IYyrfAb+lIIEZEcUFGGWyRJOLQhmWv68zBupKv1JJaVAQ4JTMPPmmPwGus01eSGd9NjAS6Qtl9FGMLrLFk4IRFuenHWOas1PzDlOXybUnaXtQpNcKEJgMik=`
 )
 
 // TestDefaultAndValidateMachineSpecPersistsProviderDefaults ensures provider
@@ -218,10 +218,12 @@ func TestValidatePublicKeys(t *testing.T) {
 				validECDSA256Key,
 				validECDSA384Key,
 				validECDSA521Key,
-
-				// DSA
-				validDSA1024Key,
 			},
+		},
+		{
+			name: "dsa key is rejected",
+			keys: []string{dsa1024Key},
+			err:  errors.New(fmt.Sprintf(`invalid public key %q: ssh: no key found; last parsing error for ignored line: ssh: unknown key algorithm: "ssh-dss"`, dsa1024Key)),
 		},
 		{
 			name: "invalid key",
