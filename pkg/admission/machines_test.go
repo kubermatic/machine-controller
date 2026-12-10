@@ -223,7 +223,7 @@ func TestValidatePublicKeys(t *testing.T) {
 		{
 			name: "dsa key is rejected",
 			keys: []string{dsa1024Key},
-			err:  errors.New(fmt.Sprintf(`invalid public key %q: ssh: no key found; last parsing error for ignored line: ssh: unknown key algorithm: "ssh-dss"`, dsa1024Key)),
+			err:  fmt.Errorf(`invalid public key %q: ssh: no key found; last parsing error for ignored line: ssh: unknown key algorithm: "ssh-dss"`, dsa1024Key),
 		},
 		{
 			name: "invalid key",
