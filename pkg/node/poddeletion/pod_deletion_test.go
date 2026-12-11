@@ -25,11 +25,13 @@ import (
 	"go.uber.org/zap"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 )
 
 func TestDeletePodsReturnsOnDeleteErrors(t *testing.T) {
@@ -92,6 +94,30 @@ func TestDeletePodsReturnsOnDeleteErrors(t *testing.T) {
 				t.Fatal("deletePods did not return within 10s")
 			}
 		})
+	}
+}
+
+func TestGetFilteredPodsReturnsListErrors(t *testing.T) {
+	va := &storagev1.VolumeAttachment{
+		ObjectMeta: metav1.ObjectMeta{Name: "va1"},
+		Spec: storagev1.VolumeAttachmentSpec{
+			NodeName: "node1",
+			Source:   storagev1.VolumeAttachmentSource{PersistentVolumeName: ptr.To("pv1")},
+		},
+	}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "n1", Name: "pvc1"},
+		Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: "pv1"},
+	}
+	client := kubefake.NewClientset(va, pvc)
+	client.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInternalError(errors.New("injected list failure"))
+	})
+
+	vc := &NodeVolumeAttachmentsCleanup{kubeClient: client, nodeName: "node1"}
+
+	if _, err := vc.getFilteredPods(context.Background()); err == nil {
+		t.Fatal("expected an error when listing pods fails, got nil")
 	}
 }
 
