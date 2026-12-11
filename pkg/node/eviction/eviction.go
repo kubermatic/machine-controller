@@ -138,15 +138,11 @@ func (ne *NodeEviction) evictPods(ctx context.Context, log *zap.SugaredLogger, p
 		}(pod)
 	}
 
-	finished := make(chan struct{})
-	go func() { wg.Wait(); finished <- struct{}{} }()
+	wg.Wait()
+	close(errCh)
+	log.Debug("All goroutines for eviction pods on node finished")
 
-	select {
-	case <-finished:
-		log.Debug("All goroutines for eviction pods on node finished")
-		break
-	case err := <-errCh:
-		log.Debugw("Got an error from eviction goroutine for node", zap.Error(err))
+	for err := range errCh {
 		retErrs = append(retErrs, err)
 	}
 
