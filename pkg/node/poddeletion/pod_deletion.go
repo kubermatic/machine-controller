@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"sync"
 
+	"go.uber.org/multierr"
 	"go.uber.org/zap"
 
 	"k8c.io/machine-controller/pkg/node/nodemanager"
@@ -77,8 +78,8 @@ func (vc *NodeVolumeAttachmentsCleanup) Run(ctx context.Context, log *zap.Sugare
 	nodeLog.Debug("Successfully cordoned node.")
 
 	// get all the pods that needs to be deleted (i.e. those mounting volumes attached to the node that is going to be deleted).
-	podsToDelete, errors := vc.getFilteredPods(ctx)
-	if len(errors) > 0 {
+	podsToDelete, err := vc.getFilteredPods(ctx)
+	if err != nil {
 		return false, false, fmt.Errorf("failed to get Pods to delete for node %s, errors encountered: %w", vc.nodeName, err)
 	}
 	nodeLog.Debugf("Found %d pods to delete for node", len(podsToDelete))
@@ -95,21 +96,18 @@ func (vc *NodeVolumeAttachmentsCleanup) Run(ctx context.Context, log *zap.Sugare
 	return true, false, err
 }
 
-func (vc *NodeVolumeAttachmentsCleanup) getFilteredPods(ctx context.Context) ([]corev1.Pod, []error) {
+func (vc *NodeVolumeAttachmentsCleanup) getFilteredPods(ctx context.Context) ([]corev1.Pod, error) {
 	filteredPods := []corev1.Pod{}
 	lock := sync.Mutex{}
-	retErrs := []error{}
 
 	volumeAttachments, err := vc.kubeClient.StorageV1().VolumeAttachments().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		retErrs = append(retErrs, fmt.Errorf("failed to list pods: %w", err))
-		return nil, retErrs
+		return nil, fmt.Errorf("failed to list pods: %w", err)
 	}
 
 	persistentVolumeClaims, err := vc.kubeClient.CoreV1().PersistentVolumeClaims(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		retErrs = append(retErrs, fmt.Errorf("failed to list persistent volumes: %w", err))
-		return nil, retErrs
+		return nil, fmt.Errorf("failed to list persistent volumes: %w", err)
 	}
 
 	errCh := make(chan error, errorQueueLen)
@@ -144,11 +142,12 @@ func (vc *NodeVolumeAttachmentsCleanup) getFilteredPods(ctx context.Context) ([]
 	wg.Wait()
 	close(errCh)
 
+	var retErrs error
 	for err := range errCh {
-		retErrs = append(retErrs, err)
+		retErrs = multierr.Append(retErrs, err)
 	}
 
-	return filteredPods, nil
+	return filteredPods, retErrs
 }
 
 // nodeCanBeDeleted checks if all the volumeAttachments related to the node have already been collected by the external CSI driver.
@@ -171,27 +170,19 @@ func (vc *NodeVolumeAttachmentsCleanup) deletePods(ctx context.Context, log *zap
 	retErrs := []error{}
 
 	var wg sync.WaitGroup
-	var isDone bool
-	defer func() { isDone = true }()
-
 	wg.Add(len(pods))
 	for _, pod := range pods {
 		go func(p corev1.Pod) {
 			defer wg.Done()
-			for {
-				if isDone {
-					return
-				}
-				err := vc.kubeClient.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{})
-				if err == nil || apierrors.IsNotFound(err) {
-					log.Debugw("Successfully deleted pod on node", "pod", ctrlruntimeclient.ObjectKeyFromObject(&p))
-					return
-				} else if apierrors.IsTooManyRequests(err) {
-					// PDB prevents pod deletion, return and make the controller retry later.
-					return
-				}
-				errCh <- fmt.Errorf("error deleting pod %s/%s on node %s: %w", p.Namespace, p.Name, vc.nodeName, err)
+			err := vc.kubeClient.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{})
+			if err == nil || apierrors.IsNotFound(err) {
+				log.Debugw("Successfully deleted pod on node", "pod", ctrlruntimeclient.ObjectKeyFromObject(&p))
+				return
+			} else if apierrors.IsTooManyRequests(err) {
+				// PDB prevents pod deletion, return and make the controller retry later.
+				return
 			}
+			errCh <- fmt.Errorf("error deleting pod %s/%s on node %s: %w", p.Namespace, p.Name, vc.nodeName, err)
 		}(pod)
 	}
 	wg.Wait()

@@ -18,14 +18,17 @@ package eviction
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"go.uber.org/zap"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 // Unfortunately we can not directly test `EvictNode` as a List with a fieldSelector
@@ -76,5 +79,26 @@ func TestEvictPods(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEvictPodsReturnsAllErrors(t *testing.T) {
+	pods := []corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "n1", Name: "pod1"}, Spec: corev1.PodSpec{NodeName: "node1"}},
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "n2", Name: "pod2"}, Spec: corev1.PodSpec{NodeName: "node1"}},
+	}
+	client := kubefake.NewClientset(&pods[0], &pods[1])
+	client.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		if action.GetSubresource() != "eviction" {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewInternalError(errors.New("injected eviction failure"))
+	})
+
+	ne := &NodeEviction{kubeClient: client, nodeName: "node1"}
+
+	errs := ne.evictPods(context.Background(), zap.NewNop().Sugar(), pods)
+	if len(errs) != len(pods) {
+		t.Fatalf("expected one error per pod (%d), got %d: %v", len(pods), len(errs), errs)
 	}
 }

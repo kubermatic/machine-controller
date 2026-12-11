@@ -122,39 +122,27 @@ func (ne *NodeEviction) evictPods(ctx context.Context, log *zap.SugaredLogger, p
 	retErrs := []error{}
 
 	var wg sync.WaitGroup
-	var isDone bool
-	defer func() { isDone = true }()
-
 	wg.Add(len(pods))
 	for _, pod := range pods {
 		go func(p corev1.Pod) {
 			defer wg.Done()
-			for {
-				if isDone {
-					return
-				}
-				err := ne.evictPod(ctx, &p)
-				if err == nil || apierrors.IsNotFound(err) {
-					log.Debugw("Successfully evicted pod on node", "pod", ctrlruntimeclient.ObjectKeyFromObject(&p))
-					return
-				} else if apierrors.IsTooManyRequests(err) {
-					// PDB prevents eviction, return and make the controller retry later
-					return
-				}
-				errCh <- fmt.Errorf("error evicting pod %s/%s on node %s: %w", p.Namespace, p.Name, ne.nodeName, err)
+			err := ne.evictPod(ctx, &p)
+			if err == nil || apierrors.IsNotFound(err) {
+				log.Debugw("Successfully evicted pod on node", "pod", ctrlruntimeclient.ObjectKeyFromObject(&p))
+				return
+			} else if apierrors.IsTooManyRequests(err) {
+				// PDB prevents eviction, return and make the controller retry later
+				return
 			}
+			errCh <- fmt.Errorf("error evicting pod %s/%s on node %s: %w", p.Namespace, p.Name, ne.nodeName, err)
 		}(pod)
 	}
 
-	finished := make(chan struct{})
-	go func() { wg.Wait(); finished <- struct{}{} }()
+	wg.Wait()
+	close(errCh)
+	log.Debug("All goroutines for eviction pods on node finished")
 
-	select {
-	case <-finished:
-		log.Debug("All goroutines for eviction pods on node finished")
-		break
-	case err := <-errCh:
-		log.Debugw("Got an error from eviction goroutine for node", zap.Error(err))
+	for err := range errCh {
 		retErrs = append(retErrs, err)
 	}
 
