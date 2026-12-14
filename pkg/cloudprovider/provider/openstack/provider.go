@@ -120,6 +120,11 @@ const (
 	machineUIDMetaKey = "machine-uid"
 	securityGroupName = "kubernetes-v1"
 	ovhAuthURL        = "auth.cloud.ovh.net"
+
+	// errorInstanceRecreateDelay is how long a server must have been in ERROR state
+	// before it gets deleted so that a new one can be created for the machine. It
+	// throttles create attempts while the underlying cause (e.g. quota) persists.
+	errorInstanceRecreateDelay = 5 * time.Minute
 )
 
 // Protects floating ip assignment.
@@ -915,16 +920,52 @@ func (p *provider) Get(_ context.Context, log *zap.SugaredLogger, machine *clust
 	for i, s := range allServers {
 		if s.Metadata[machineUIDMetaKey] == string(machine.UID) {
 			if s.Status == "ERROR" && machine.DeletionTimestamp == nil {
-				return nil, cloudprovidererrors.TerminalError{
-					Reason:  common.CreateMachineError,
-					Message: openStackInstanceErrorMessage(s),
-				}
+				return nil, handleErrorInstance(log, computeClient, machine, s)
 			}
 			return &osInstance{server: &allServers[i]}, nil
 		}
 	}
 
 	return nil, cloudprovidererrors.ErrInstanceNotFound
+}
+
+// handleErrorInstance decides what to do with a machine's server that is in ERROR state.
+// Nova never recovers such a server on its own, so if the machine never got a node, the
+// server is deleted once it has been in ERROR for errorInstanceRecreateDelay. A new one
+// is then created after it is gone. Until then, a terminal error carrying the server's
+// fault is returned so the failure shows up on the Machine status.
+func handleErrorInstance(log *zap.SugaredLogger, computeClient *gophercloud.ServiceClient, machine *clusterv1alpha1.Machine, s serverWithExt) error {
+	message := openStackInstanceErrorMessage(s)
+
+	erroredAt := s.Updated
+	if erroredAt.IsZero() {
+		erroredAt = s.Created
+	}
+
+	// Never replace a server that has joined the cluster, and keep the error as is
+	// if we cannot tell how long the server has been in ERROR.
+	if machine.Status.NodeRef != nil || erroredAt.IsZero() {
+		return cloudprovidererrors.TerminalError{
+			Reason:  common.CreateMachineError,
+			Message: message,
+		}
+	}
+
+	if time.Since(erroredAt) < errorInstanceRecreateDelay {
+		return cloudprovidererrors.TerminalError{
+			Reason:  common.CreateMachineError,
+			Message: fmt.Sprintf("%s (the instance will be deleted and recreated after %s in ERROR state)", message, errorInstanceRecreateDelay),
+		}
+	}
+
+	log.Infow("Deleting instance in ERROR state so that it can be recreated", "instance", s.ID, "fault", message)
+	if err := osservers.Delete(computeClient, s.ID).ExtractErr(); err != nil && !errors.As(err, &gophercloud.ErrDefault404{}) {
+		return fmt.Errorf("failed to delete instance %s in ERROR state: %w", s.ID, err)
+	}
+
+	// Not ErrInstanceNotFound: the deletion is asynchronous and the old server still
+	// matches this machine until it is gone, so creating now could duplicate it.
+	return fmt.Errorf("deleted instance in ERROR state, a new instance will be created once it is gone: %s", message)
 }
 
 func openStackInstanceErrorMessage(s serverWithExt) string {
