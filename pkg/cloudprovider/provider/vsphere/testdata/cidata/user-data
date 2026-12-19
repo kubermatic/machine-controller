@@ -1,0 +1,4 @@
+#cloud-config
+hostname: golden-machine
+runcmd:
+  - echo hello
