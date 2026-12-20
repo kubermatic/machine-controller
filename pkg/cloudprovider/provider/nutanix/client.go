@@ -119,7 +119,7 @@ func GetClientSet(config *Config) (*ClientSet, error) {
 	}
 
 	// Prepare client options
-	var clientOptions []nutanixv3.ClientOption
+	var clientOptions []types.ClientOption[nutanixv3.Client]
 
 	// Add proxy configuration if provided
 	if config.ProxyURL != "" {
@@ -369,7 +369,7 @@ func getClusterByName(ctx context.Context, client *ClientSet, name string) (*nut
 	}
 
 	for _, cluster := range clusters.Entities {
-		if cluster.Status != nil && cluster.Status.Name != nil && *cluster.Status.Name == name {
+		if cluster.Status != nil && cluster.Status.Name == name {
 			return cluster, nil
 		}
 	}
