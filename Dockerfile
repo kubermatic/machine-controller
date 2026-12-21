@@ -34,7 +34,7 @@ RUN GOOS=$TARGETOS GOARCH=$TARGETARCH make all
 
 FROM alpine:3.23
 
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates cdrkit
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 
 COPY --from=builder \
     /go/src/k8c.io/machine-controller/machine-controller \

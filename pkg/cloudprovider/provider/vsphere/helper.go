@@ -20,12 +20,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"text/template"
 
+	"github.com/diskfs/go-diskfs"
+	"github.com/diskfs/go-diskfs/disk"
+	"github.com/diskfs/go-diskfs/filesystem"
+	"github.com/diskfs/go-diskfs/filesystem/iso9660"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25/mo"
@@ -37,11 +40,15 @@ import (
 )
 
 const (
-	localTempDir     = "/tmp"
 	metaDataTemplate = `instance-id: {{ .InstanceID}}
 local-hostname: {{ .Hostname }}`
 
 	gigaByte = (1024 * 1024 * 1024)
+
+	// cloudInitVolumeLabel is the volume label cloud-init's NoCloud datasource looks for.
+	cloudInitVolumeLabel = "cidata"
+	isoBlockSize         = 2048
+	isoHeadroomBytes     = 256 * 1024
 )
 
 func createClonedVM(ctx context.Context, log *zap.SugaredLogger, vmName string, config *Config, session *Session, containerLinuxUserdata string) (*object.VirtualMachine, error) {
@@ -313,26 +320,14 @@ func uploadAndAttachISO(ctx context.Context, log *zap.SugaredLogger, session *Se
 	return vmRef.EditDevice(ctx, devices.InsertIso(cdrom, iso))
 }
 
-func generateLocalUserdataISO(ctx context.Context, userdata, name string) (string, error) {
-	// We must create a directory, because the iso-generation commands
-	// take a directory as input
-	userdataDir, err := os.MkdirTemp(localTempDir, name)
-	if err != nil {
-		return "", fmt.Errorf("failed to create local temp directory for userdata at %s: %w", userdataDir, err)
-	}
-	defer func() {
-		if err := os.RemoveAll(userdataDir); err != nil {
-			utilruntime.HandleError(fmt.Errorf("error cleaning up local userdata tempdir %s: %w", userdataDir, err))
-		}
-	}()
-
-	userdataFilePath := fmt.Sprintf("%s/user-data", userdataDir)
-	metadataFilePath := fmt.Sprintf("%s/meta-data", userdataDir)
-	isoFilePath := fmt.Sprintf("%s/%s.iso", localTempDir, name)
-
+// generateLocalUserdataISO writes a cloud-init NoCloud seed ISO (volume label
+// "cidata", with user-data and meta-data in its root) to a new temporary
+// directory. The returned cleanup function removes that directory and must be
+// called once the ISO is no longer needed.
+func generateLocalUserdataISO(userdata, name, localTempDir string) (isoFilePath string, cleanup func(), err error) {
 	metadataTmpl, err := template.New("metadata").Parse(metaDataTemplate)
 	if err != nil {
-		return "", fmt.Errorf("failed to parse metadata template: %w", err)
+		return "", nil, fmt.Errorf("failed to parse metadata template: %w", err)
 	}
 	metadata := &bytes.Buffer{}
 	templateContext := struct {
@@ -342,37 +337,104 @@ func generateLocalUserdataISO(ctx context.Context, userdata, name string) (strin
 		InstanceID: name,
 		Hostname:   name,
 	}
-	if err = metadataTmpl.Execute(metadata, templateContext); err != nil {
-		return "", fmt.Errorf("failed to render metadata: %w", err)
+	if err := metadataTmpl.Execute(metadata, templateContext); err != nil {
+		return "", nil, fmt.Errorf("failed to render metadata: %w", err)
 	}
 
-	if err := os.WriteFile(userdataFilePath, []byte(userdata), 0644); err != nil {
-		return "", fmt.Errorf("failed to locally write userdata file to %s: %w", userdataFilePath, err)
+	tmpDir, err := os.MkdirTemp(localTempDir, name+"-userdata-")
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to create local temp directory for userdata iso: %w", err)
+	}
+	cleanup = func() {
+		if err := os.RemoveAll(tmpDir); err != nil {
+			utilruntime.HandleError(fmt.Errorf("failed to clean up local userdata iso directory %s: %w", tmpDir, err))
+		}
+	}
+	defer func() {
+		if err != nil {
+			cleanup()
+		}
+	}()
+
+	// go-diskfs stages the filesystem content in workDir and only writes the
+	// actual image on Finalize().
+	workDir := filepath.Join(tmpDir, "staging")
+	if err := os.Mkdir(workDir, 0o700); err != nil {
+		return "", nil, fmt.Errorf("failed to create iso staging directory: %w", err)
+	}
+	isoFilePath = filepath.Join(tmpDir, name+".iso")
+
+	if err := writeCloudInitISO(isoFilePath, workDir, []byte(userdata), metadata.Bytes()); err != nil {
+		return "", nil, err
 	}
 
-	if err := os.WriteFile(metadataFilePath, metadata.Bytes(), 0644); err != nil {
-		return "", fmt.Errorf("failed to locally write metadata file to %s: %w", userdataFilePath, err)
+	return isoFilePath, cleanup, nil
+}
+
+// writeCloudInitISO creates an ISO9660 image at isoFilePath with Rock Ridge and
+// Joliet extensions, labeled "cidata", containing user-data and meta-data.
+// isoFilePath must not exist yet.
+func writeCloudInitISO(isoFilePath, workDir string, userdata, metadata []byte) error {
+	// The backing file keeps the size given here, so size it to the payload
+	// plus headroom for the system area, volume descriptors, path tables and
+	// directory records (Rock Ridge + Joliet), rounded up to whole blocks.
+	size := int64(len(userdata)+len(metadata)) + isoHeadroomBytes
+	size = (size + isoBlockSize - 1) / isoBlockSize * isoBlockSize
+
+	d, err := diskfs.Create(isoFilePath, size, diskfs.SectorSizeDefault)
+	if err != nil {
+		return fmt.Errorf("failed to create userdata iso file %s: %w", isoFilePath, err)
+	}
+	defer d.Close()
+
+	d.LogicalBlocksize = isoBlockSize
+	fs, err := d.CreateFilesystem(disk.FilesystemSpec{
+		Partition:   0,
+		FSType:      filesystem.TypeISO9660,
+		VolumeLabel: cloudInitVolumeLabel,
+		WorkDir:     workDir,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create iso9660 filesystem: %w", err)
 	}
 
-	var command string
-	var args []string
-
-	if _, err := exec.LookPath("genisoimage"); err == nil {
-		command = "genisoimage"
-		args = []string{"-o", isoFilePath, "-volid", "cidata", "-joliet", "-rock", userdataDir}
-	} else if _, err := exec.LookPath("mkisofs"); err == nil {
-		command = "mkisofs"
-		args = []string{"-o", isoFilePath, "-V", "cidata", "-J", "-R", userdataDir}
-	} else {
-		return "", errors.New("system is missing genisoimage or mkisofs, can't generate userdata iso without it")
+	for path, content := range map[string][]byte{
+		"/user-data": userdata,
+		"/meta-data": metadata,
+	} {
+		if err := writeFSFile(fs, path, content); err != nil {
+			return err
+		}
 	}
 
-	cmd := exec.CommandContext(ctx, command, args...)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("error executing command `%s %s`: output: `%s`, error: `%w`", command, args, string(output), err)
+	iso, ok := fs.(*iso9660.FileSystem)
+	if !ok {
+		return fmt.Errorf("unexpected filesystem type %T, expected iso9660", fs)
+	}
+	if err := iso.Finalize(iso9660.FinalizeOptions{
+		RockRidge:        true,
+		Joliet:           true,
+		VolumeIdentifier: cloudInitVolumeLabel,
+	}); err != nil {
+		return fmt.Errorf("failed to finalize userdata iso: %w", err)
 	}
 
-	return isoFilePath, nil
+	return nil
+}
+
+func writeFSFile(fs filesystem.FileSystem, path string, content []byte) error {
+	f, err := fs.OpenFile(path, os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		return fmt.Errorf("failed to create %s in userdata iso: %w", path, err)
+	}
+	if _, err := f.Write(content); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("failed to write %s in userdata iso: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("failed to close %s in userdata iso: %w", path, err)
+	}
+	return nil
 }
 
 func removeFloppyDevice(ctx context.Context, virtualMachine *object.VirtualMachine) error {

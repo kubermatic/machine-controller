@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/vmware/govmomi/find"
@@ -41,7 +40,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	ktypes "k8s.io/apimachinery/pkg/types"
-	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 )
 
 type provider struct {
@@ -368,6 +366,18 @@ func (p *provider) create(ctx context.Context, log *zap.SugaredLogger, machine *
 		containerLinuxUserdata = userdata
 	}
 
+	// Build the userdata ISO before cloning, so a failure here doesn't leave a
+	// cloned VM behind.
+	var localUserdataIsoFilePath string
+	if pc.OperatingSystem != providerconfig.OperatingSystemFlatcar {
+		isoPath, cleanupISO, err := generateLocalUserdataISO(userdata, machine.Spec.Name, "")
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate local userdata iso: %w", err)
+		}
+		defer cleanupISO()
+		localUserdataIsoFilePath = isoPath
+	}
+
 	virtualMachine, err := createClonedVM(
 		ctx,
 		log,
@@ -396,19 +406,7 @@ func (p *provider) create(ctx context.Context, log *zap.SugaredLogger, machine *
 		}
 	}
 
-	if pc.OperatingSystem != providerconfig.OperatingSystemFlatcar {
-		localUserdataIsoFilePath, err := generateLocalUserdataISO(ctx, userdata, machine.Spec.Name)
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate local userdadata iso: %w", err)
-		}
-
-		defer func() {
-			err := os.Remove(localUserdataIsoFilePath)
-			if err != nil {
-				utilruntime.HandleError(fmt.Errorf("failed to clean up local userdata iso file at %s: %w", localUserdataIsoFilePath, err))
-			}
-		}()
-
+	if localUserdataIsoFilePath != "" {
 		if err := uploadAndAttachISO(ctx, log, session, virtualMachine, localUserdataIsoFilePath); err != nil {
 			// Destroy VM to avoid a leftover.
 			destroyTask, vmErr := virtualMachine.Destroy(ctx)
