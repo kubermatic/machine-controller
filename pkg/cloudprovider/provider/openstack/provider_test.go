@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -40,6 +41,7 @@ import (
 	clusterv1alpha1 "k8c.io/machine-controller/sdk/apis/cluster/v1alpha1"
 	"k8c.io/machine-controller/sdk/providerconfig/configvar"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -601,6 +603,138 @@ func TestGetInstanceErrorStatus(t *testing.T) {
 			t.Fatalf("Get() instance ID = %q, expected %q", osInstance.ID(), serverID)
 		}
 	})
+}
+
+func TestGetInstanceErrorStatusRecreate(t *testing.T) {
+	const (
+		machineUID   = "machine-uid-test"
+		serverID     = "server-in-error"
+		faultMessage = "Volume quota exceeded."
+	)
+
+	tests := []struct {
+		name         string
+		updated      time.Time
+		hasNodeRef   bool
+		deleteStatus int
+		wantDelete   bool
+		wantTerminal bool
+	}{
+		{
+			name:         "deletes server that has been in ERROR long enough",
+			updated:      time.Now().Add(-time.Hour),
+			deleteStatus: http.StatusNoContent,
+			wantDelete:   true,
+		},
+		{
+			name:         "treats already deleted server as deleted",
+			updated:      time.Now().Add(-time.Hour),
+			deleteStatus: http.StatusNotFound,
+			wantDelete:   true,
+		},
+		{
+			name:         "returns transient error when delete fails",
+			updated:      time.Now().Add(-time.Hour),
+			deleteStatus: http.StatusInternalServerError,
+			wantDelete:   true,
+		},
+		{
+			name:         "keeps recently failed server",
+			updated:      time.Now(),
+			wantTerminal: true,
+		},
+		{
+			name:         "keeps server of a machine that has a node",
+			updated:      time.Now().Add(-time.Hour),
+			hasNodeRef:   true,
+			wantTerminal: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			th.SetupHTTP()
+			defer th.TeardownHTTP()
+
+			p := &provider{
+				configVarResolver: configvar.NewResolver(context.Background(), fakectrlruntimeclient.NewClientBuilder().Build()),
+				clientGetter: func(*Config) (*gophercloud.ProviderClient, error) {
+					pc := client.ServiceClient()
+					pc.EndpointLocator = func(_ gophercloud.EndpointOpts) (string, error) {
+						return pc.Endpoint, nil
+					}
+					return pc.ProviderClient, nil
+				},
+			}
+
+			specConf := openstackProviderSpecConf{IdentityEndpointURL: th.Endpoint()}
+			m := cloudprovidertesting.Creator{
+				Name:               "test",
+				Namespace:          "openstack",
+				ProviderSpecGetter: specConf.rawProviderSpec,
+			}.CreateMachine(t)
+			m.UID = types.UID(machineUID)
+			if tt.hasNodeRef {
+				m.Status.NodeRef = &corev1.ObjectReference{Name: "node"}
+			}
+
+			th.Mux.HandleFunc("/servers/detail", func(w http.ResponseWriter, r *http.Request) {
+				th.TestMethod(t, r, http.MethodGet)
+				w.Header().Add("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				fmt.Fprintf(w, `{
+					"servers": [
+						{
+							"id": %q,
+							"name": %q,
+							"status": "ERROR",
+							"updated": %q,
+							"created": %q,
+							"metadata": {
+								%q: %q
+							},
+							"fault": {"message": %q, "code": 500}
+						}
+					]
+				}`, serverID, m.Spec.Name, tt.updated.UTC().Format(time.RFC3339), tt.updated.UTC().Format(time.RFC3339),
+					machineUIDMetaKey, machineUID, faultMessage)
+			})
+
+			deleted := false
+			th.Mux.HandleFunc("/servers/"+serverID, func(w http.ResponseWriter, r *http.Request) {
+				th.TestMethod(t, r, http.MethodDelete)
+				deleted = true
+				w.WriteHeader(tt.deleteStatus)
+			})
+
+			instance, err := p.Get(context.Background(), zap.NewNop().Sugar(), m, nil)
+			if instance != nil {
+				t.Fatalf("Get() instance = %v, expected nil", instance)
+			}
+			if err == nil {
+				t.Fatal("Get() error = nil, expected error")
+			}
+			if deleted != tt.wantDelete {
+				t.Fatalf("server deleted = %v, expected %v", deleted, tt.wantDelete)
+			}
+			if errors.Is(err, cloudprovidererrors.ErrInstanceNotFound) {
+				t.Fatalf("Get() error = %v, must not be ErrInstanceNotFound while the server still exists", err)
+			}
+
+			isTerminal, reason, message := cloudprovidererrors.IsTerminalError(err)
+			if isTerminal != tt.wantTerminal {
+				t.Fatalf("Get() error = %v, terminal = %v, expected %v", err, isTerminal, tt.wantTerminal)
+			}
+			if isTerminal {
+				if reason != common.CreateMachineError {
+					t.Fatalf("terminal error reason = %v, expected %v", reason, common.CreateMachineError)
+				}
+				if !strings.Contains(message, faultMessage) {
+					t.Fatalf("terminal error message = %q, expected to contain %q", message, faultMessage)
+				}
+			}
+		})
+	}
 }
 
 func TestProjectAuthVarsAreCorrectlyLoaded(t *testing.T) {
