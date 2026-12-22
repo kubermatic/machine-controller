@@ -20,15 +20,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"text/template"
 
 	"github.com/diskfs/go-diskfs"
 	"github.com/diskfs/go-diskfs/disk"
 	"github.com/diskfs/go-diskfs/filesystem"
 	"github.com/diskfs/go-diskfs/filesystem/iso9660"
+	"github.com/vmware/govmomi/find"
 	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/vapi/tags"
 	"github.com/vmware/govmomi/vim25/mo"
@@ -51,31 +55,59 @@ local-hostname: {{ .Hostname }}`
 	isoHeadroomBytes     = 256 * 1024
 )
 
+// resolveFolder looks up the VM folder configured in the provider spec.
+//
+// An empty folder resolves to the datacenter's VM folder. Otherwise the folder
+// is looked up via govmomi's finder, which treats a leading "/" as the
+// inventory root, resolves other paths relative to the datacenter, and searches
+// single names recursively. If that finds nothing, the folder is resolved
+// relative to the datacenter's VM folder instead, matching how the vSphere
+// Terraform provider interprets folder paths (e.g. "/a/b" means "/<dc>/vm/a/b").
+//
+// The returned folder always has an absolute InventoryPath, which must be used
+// for subsequent lookups because govmomi resolves relative VM paths against the
+// VM folder, not the datacenter.
+func resolveFolder(ctx context.Context, session *Session, folder string) (*object.Folder, error) {
+	if folder == "" {
+		datacenterFolders, err := session.Datacenter.Folders(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get datacenter folders: %w", err)
+		}
+		return datacenterFolders.VmFolder, nil
+	}
+
+	found, err := session.Finder.Folder(ctx, folder)
+	if err == nil {
+		return found, nil
+	}
+
+	if _, ok := errors.AsType[*find.NotFoundError](err); !ok {
+		return nil, err
+	}
+
+	datacenterFolders, dcErr := session.Datacenter.Folders(ctx)
+	if dcErr != nil {
+		return nil, fmt.Errorf("failed to get datacenter folders: %w", dcErr)
+	}
+
+	relative := path.Join(datacenterFolders.VmFolder.InventoryPath, strings.TrimPrefix(folder, "/"))
+	if found, relErr := session.Finder.Folder(ctx, relative); relErr == nil {
+		return found, nil
+	}
+
+	return nil, err
+}
+
 func createClonedVM(ctx context.Context, log *zap.SugaredLogger, vmName string, config *Config, session *Session, containerLinuxUserdata string) (*object.VirtualMachine, error) {
 	tpl, err := session.Finder.VirtualMachine(ctx, config.TemplateVMName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get template vm: %w", err)
 	}
 
-	// Find the target folder, if its included in the provider config.
-	var targetVMFolder *object.Folder
-	if config.Folder != "" {
-		// If non-absolute folder name is used, e.g. 'duplicate-folder' it can match
-		// multiple folders and thus fail. It will also gladly match a folder from
-		// a different datacenter. It is therefore preferable to use absolute folder
-		// paths, e.g. '/Datacenter/vm/nested/folder'.
-		// The target folder must already exist.
-		targetVMFolder, err = session.Finder.Folder(ctx, config.Folder)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get target folder: %w", err)
-		}
-	} else {
-		// Do not query datacenter folders unless required
-		datacenterFolders, err := session.Datacenter.Folders(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get datacenter folders: %w", err)
-		}
-		targetVMFolder = datacenterFolders.VmFolder
+	// The target folder must already exist.
+	targetVMFolder, err := resolveFolder(ctx, session, config.Folder)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get target folder: %w", err)
 	}
 
 	relocateSpec := types.VirtualMachineRelocateSpec{

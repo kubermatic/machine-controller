@@ -37,6 +37,7 @@ import (
 type vsphereProviderSpecConf struct {
 	Datastore        *string
 	DatastoreCluster *string
+	Folder           *string
 	User             string
 	Password         string
 	URL              string
@@ -58,7 +59,7 @@ func (v vsphereProviderSpecConf) rawProviderSpec(t *testing.T) []byte {
 		{{- if .DatastoreCluster }}
 		"datastoreCluster": "{{ .DatastoreCluster }}",
 		{{- end }}
-		"folder": "/",
+		"folder": "{{ if .Folder }}{{ .Folder }}{{ else }}/{{ end }}",
 		"resourcePool": "/DC0/host/DC0_C0/Resources",
 		"memoryMB": 2000,
 		"password": "{{ .Password }}",
@@ -145,6 +146,22 @@ func TestValidate(t *testing.T) {
 			wantErr:      true,
 		},
 		{
+			name: "Folder relative to datacenter VM folder",
+			args: vsphereProviderSpecConf{
+				Datastore: ptr.To("LocalDS_0"),
+				Folder:    ptr.To("/a/b"),
+			},
+			wantErr: false,
+		},
+		{
+			name: "Non-existing folder",
+			args: vsphereProviderSpecConf{
+				Datastore: ptr.To("LocalDS_0"),
+				Folder:    ptr.To("/a/nope"),
+			},
+			wantErr: true,
+		},
+		{
 			name:         "Neither Datastore nor DatastoreCluster specified",
 			args:         vsphereProviderSpecConf{},
 			getConfigErr: nil,
@@ -181,6 +198,14 @@ func TestValidate(t *testing.T) {
 			tt.args.User = username
 			tt.args.Password = password
 			tt.args.URL = vSphereURL
+
+			session, err := NewSession(context.Background(), &Config{VSphereURL: vSphereURL, Username: username, Password: password, Datacenter: "DC0"})
+			if err != nil {
+				t.Fatalf("failed to create session: %v", err)
+			}
+			defer session.Logout(context.Background())
+			createTestFolders(context.Background(), t, session)
+
 			m := cloudprovidertesting.Creator{Name: "test", Namespace: "vsphere", ProviderSpecGetter: tt.args.rawProviderSpec}.
 				CreateMachine(t)
 			if err := p.Validate(context.Background(), zap.NewNop().Sugar(), m.Spec); (err != nil) != tt.wantErr {

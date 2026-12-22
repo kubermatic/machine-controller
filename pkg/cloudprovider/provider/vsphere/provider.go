@@ -281,9 +281,11 @@ func (p *provider) Validate(ctx context.Context, log *zap.SugaredLogger, spec cl
 		return fmt.Errorf("one between datastore and datastore cluster should be specified: %w", err)
 	}
 
-	if _, err := session.Finder.Folder(ctx, config.Folder); err != nil {
+	folder, err := resolveFolder(ctx, session, config.Folder)
+	if err != nil {
 		return fmt.Errorf("failed to get folder %q: %w", config.Folder, err)
 	}
+	config.Folder = folder.InventoryPath
 
 	if _, err := p.get(ctx, config.Folder, spec, session.Finder); err == nil {
 		return fmt.Errorf("a vm %s/%s already exists", config.Folder, spec.Name)
@@ -360,6 +362,12 @@ func (p *provider) create(ctx context.Context, log *zap.SugaredLogger, machine *
 		return nil, fmt.Errorf("failed to create vCenter session: %w", err)
 	}
 	defer session.Logout(ctx)
+
+	folder, err := resolveFolder(ctx, session, config.Folder)
+	if err != nil {
+		return nil, machineInvalidConfigurationTerminalError(fmt.Errorf("failed to get folder %q: %w", config.Folder, err))
+	}
+	config.Folder = folder.InventoryPath
 
 	var containerLinuxUserdata string
 	if pc.OperatingSystem == providerconfig.OperatingSystemFlatcar {
@@ -443,6 +451,8 @@ func (p *provider) Cleanup(ctx context.Context, log *zap.SugaredLogger, machine 
 		return false, fmt.Errorf("failed to create vCenter session: %w", err)
 	}
 	defer session.Logout(ctx)
+
+	p.canonicalizeFolder(ctx, log, session, config)
 
 	virtualMachine, err := p.get(ctx, config.Folder, machine.Spec, session.Finder)
 	if err != nil {
@@ -544,6 +554,8 @@ func (p *provider) Get(ctx context.Context, log *zap.SugaredLogger, machine *clu
 	}
 	defer session.Logout(ctx)
 
+	p.canonicalizeFolder(ctx, log, session, config)
+
 	virtualMachine, err := p.get(ctx, config.Folder, machine.Spec, session.Finder)
 	if err != nil {
 		// Must not wrap because we match on the error type
@@ -614,6 +626,20 @@ func (p *provider) MachineMetricsLabels(machine *clusterv1alpha1.Machine) (map[s
 
 func (p *provider) SetMetricsForMachines(_ clusterv1alpha1.MachineList) error {
 	return nil
+}
+
+// canonicalizeFolder replaces config.Folder with the absolute inventory path of
+// the configured folder, so that VM lookups resolve to the same folder that
+// VMs are cloned into. If the folder cannot be resolved, config.Folder is left
+// unchanged so that lookups behave as before (e.g. a deleted folder still
+// results in the instance not being found).
+func (p *provider) canonicalizeFolder(ctx context.Context, log *zap.SugaredLogger, session *Session, config *Config) {
+	folder, err := resolveFolder(ctx, session, config.Folder)
+	if err != nil {
+		log.Debugw("Failed to resolve folder, using it as is", "folder", config.Folder, zap.Error(err))
+		return
+	}
+	config.Folder = folder.InventoryPath
 }
 
 func (p *provider) get(ctx context.Context, folder string, spec clusterv1alpha1.MachineSpec, datacenterFinder *find.Finder) (*object.VirtualMachine, error) {
