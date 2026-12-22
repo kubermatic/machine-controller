@@ -37,8 +37,7 @@ spec:
               storage: 20Gi
           storageClassName: longhorn2
         source:
-          http:
-            url: http://x.y.z.t/ubuntu.img
+          blank: {}
     - metadata:
         name: secondary-disks-secondarydisk1
       spec:
@@ -50,8 +49,7 @@ spec:
               storage: 30Gi
           storageClassName: longhorn3
         source:
-          http:
-            url: http://x.y.z.t/ubuntu.img
+          blank: {}
   runStrategy: Once
   template:
     metadata:
