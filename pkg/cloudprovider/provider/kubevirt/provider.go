@@ -1150,7 +1150,7 @@ func getDataVolumeTemplates(config *Config, dataVolumeName string, annotations m
 						Requests: corev1.ResourceList{corev1.ResourceStorage: sd.Size},
 					},
 				},
-				Source: config.OSImageSource,
+				Source: &cdicorev1beta1.DataVolumeSource{Blank: &cdicorev1beta1.DataVolumeBlankImage{}},
 			},
 		})
 	}
