@@ -222,7 +222,10 @@ templateVMName: ubuntu-template
 # Optional. Sets the networks on the VM. If no network is specified, the template default will be used.
 networks:
 - network1
-# Optional
+# Optional. Folder to create the VMs in, defaults to the datacenter's VM folder.
+# Either an absolute inventory path (e.g. /datacenter1/vm/folder1/nested, preferred)
+# or a path relative to the datacenter's VM folder (e.g. folder1/nested).
+# The folder must already exist.
 folder: folder1
 # Optional: Force VMs to be provisoned to the specified resourcePool
 # Default is to use the resourcePool of the template VM
