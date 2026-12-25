@@ -161,7 +161,7 @@ func (r *ReconcileMachineDeployment) reconcileOldMachineSets(ctx context.Context
 	// and cause timeout. See https://github.com/kubernetes/kubernetes/issues/16737
 	oldMSs, cleanupCount, err := r.cleanupUnhealthyReplicas(ctx, log, oldMSs, deployment, maxScaledDown)
 	if err != nil {
-		return nil
+		return err
 	}
 
 	log.Debugw("Cleaned up unhealthy replicas from old MachineSets", "reduction", cleanupCount)
