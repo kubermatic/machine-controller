@@ -303,7 +303,7 @@ func (cfg *config) diskTypeDescriptor() string {
 func (cfg *config) sourceImageDescriptor() (string, error) {
 	if cfg.customImage != "" {
 		// If a full image identifier is provided, use it
-		if strings.HasPrefix("projects/", cfg.customImage) {
+		if strings.HasPrefix(cfg.customImage, "projects/") {
 			return cfg.customImage, nil
 		}
 
