@@ -177,3 +177,50 @@ func TestValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceImageDescriptorCustomImage(t *testing.T) {
+	tests := []struct {
+		name        string
+		customImage string
+		expected    string
+	}{
+		{
+			"image name",
+			"my-image",
+			"global/images/my-image",
+		},
+		{
+			"image name that is a prefix of projects/",
+			"projects",
+			"global/images/projects",
+		},
+		{
+			"image family",
+			"family/my-family",
+			"global/images/family/my-family",
+		},
+		{
+			"image in another project",
+			"projects/my-project/global/images/my-image",
+			"projects/my-project/global/images/my-image",
+		},
+		{
+			"image family in another project",
+			"projects/ubuntu-os-cloud/global/images/family/ubuntu-2204-lts-arm64",
+			"projects/ubuntu-os-cloud/global/images/family/ubuntu-2204-lts-arm64",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := &config{customImage: test.customImage}
+			got, err := cfg.sourceImageDescriptor()
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != test.expected {
+				t.Fatalf("expected: %q, got: %q", test.expected, got)
+			}
+		})
+	}
+}
