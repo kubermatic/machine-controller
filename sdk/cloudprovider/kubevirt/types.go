@@ -164,6 +164,17 @@ type TopologySpreadConstraint struct {
 	// WhenUnsatisfiable indicates how to deal with a VM if it doesn't satisfy
 	// the spread constraint.
 	WhenUnsatisfiable providerconfig.ConfigVarString `json:"whenUnsatisfiable,omitempty"`
+	// MinDomains is the minimum number of eligible topology domains. It can only
+	// be set when WhenUnsatisfiable is "DoNotSchedule".
+	MinDomains *int32 `json:"minDomains,omitempty"`
+	// NodeTaintsPolicy indicates whether node taints are taken into account when
+	// calculating the topology spread skew. Allowed values are "Honor" and
+	// "Ignore"; Kubernetes treats an unset value as "Ignore".
+	NodeTaintsPolicy *corev1.NodeInclusionPolicy `json:"nodeTaintsPolicy,omitempty"`
+	// NodeAffinityPolicy indicates whether the VM's node affinity and node selector
+	// are taken into account when calculating the topology spread skew. Allowed
+	// values are "Honor" and "Ignore"; Kubernetes treats an unset value as "Honor".
+	NodeAffinityPolicy *corev1.NodeInclusionPolicy `json:"nodeAffinityPolicy,omitempty"`
 }
 
 // Location describes the region and zone where the machines are created at and where the deployed resources will reside.

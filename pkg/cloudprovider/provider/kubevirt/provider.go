@@ -488,9 +488,12 @@ func (p *provider) parseTopologySpreadConstraint(topologyConstraints []kubevirtt
 			return nil, fmt.Errorf(`failed to parse "topologySpreadConstraint.whenUnsatisfiable" field: %w`, err)
 		}
 		parsedTopologyConstraints = append(parsedTopologyConstraints, corev1.TopologySpreadConstraint{
-			MaxSkew:           int32(maxSkew),
-			TopologyKey:       topologyKey,
-			WhenUnsatisfiable: corev1.UnsatisfiableConstraintAction(whenUnsatisfiable),
+			MaxSkew:            int32(maxSkew),
+			TopologyKey:        topologyKey,
+			WhenUnsatisfiable:  corev1.UnsatisfiableConstraintAction(whenUnsatisfiable),
+			MinDomains:         constraint.MinDomains,
+			NodeTaintsPolicy:   constraint.NodeTaintsPolicy,
+			NodeAffinityPolicy: constraint.NodeAffinityPolicy,
 		})
 	}
 	return parsedTopologyConstraints, nil

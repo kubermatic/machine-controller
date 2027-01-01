@@ -487,3 +487,35 @@ func TestTopologySpreadConstraint(t *testing.T) {
 		})
 	}
 }
+
+func TestTopologySpreadConstraintConfig(t *testing.T) {
+	rawConfig, err := kubevirt.GetConfig(providerconfig.Config{CloudProviderSpec: runtime.RawExtension{Raw: []byte(`{
+		"topologySpreadConstraints": [
+			{"maxSkew":"1","topologyKey":"zone","whenUnsatisfiable":"DoNotSchedule",
+			 "minDomains":3,"nodeTaintsPolicy":"Honor","nodeAffinityPolicy":"Ignore"},
+			{"maxSkew":"1","topologyKey":"hostname","whenUnsatisfiable":"ScheduleAnyway"}
+		]
+	}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := &provider{configVarResolver: configvar.NewResolver(context.Background(), nil)}
+	parsed, err := p.parseTopologySpreadConstraint(rawConfig.TopologySpreadConstraints)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := getTopologySpreadConstraints(&Config{TopologySpreadConstraints: parsed}, map[string]string{"md": "test-md"})
+	selector := &metav1.LabelSelector{MatchLabels: map[string]string{"md": "test-md"}}
+	minDomains := int32(3)
+	honor, ignore := corev1.NodeInclusionPolicyHonor, corev1.NodeInclusionPolicyIgnore
+	want := []corev1.TopologySpreadConstraint{
+		{MaxSkew: 1, TopologyKey: "zone", WhenUnsatisfiable: corev1.DoNotSchedule, LabelSelector: selector,
+			MinDomains: &minDomains, NodeTaintsPolicy: &honor, NodeAffinityPolicy: &ignore},
+		{MaxSkew: 1, TopologyKey: "hostname", WhenUnsatisfiable: corev1.ScheduleAnyway, LabelSelector: selector},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("unexpected topology spread constraints (-want +got):\n%s", diff)
+	}
+}
