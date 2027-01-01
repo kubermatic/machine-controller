@@ -163,7 +163,10 @@ type TopologySpreadConstraint struct {
 	TopologyKey providerconfig.ConfigVarString `json:"topologyKey,omitempty"`
 	// WhenUnsatisfiable indicates how to deal with a VM if it doesn't satisfy
 	// the spread constraint.
-	WhenUnsatisfiable providerconfig.ConfigVarString `json:"whenUnsatisfiable,omitempty"`
+	WhenUnsatisfiable  providerconfig.ConfigVarString `json:"whenUnsatisfiable,omitempty"`
+	MinDomains         *int32                         `json:"minDomains,omitempty"`
+	NodeTaintsPolicy   *corev1.NodeInclusionPolicy    `json:"nodeTaintsPolicy,omitempty"`
+	NodeAffinityPolicy *corev1.NodeInclusionPolicy    `json:"nodeAffinityPolicy,omitempty"`
 }
 
 // Location describes the region and zone where the machines are created at and where the deployed resources will reside.
